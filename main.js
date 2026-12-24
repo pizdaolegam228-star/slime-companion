@@ -4,7 +4,7 @@ const TEST = process.env.SLIME_TEST;
 if (!TEST && !app.requestSingleInstanceLock()) app.quit();
 // starting it a second time brings the hidden or lost slime back
 app.on('second-instance', () => { if (win) { win.showInactive(); fit(); send('go', 'bottom'); } });
-let win, tray, size = 70;
+let win, tray, size = 70, hunt = true;
 
 function fit() { win.setBounds(screen.getPrimaryDisplay().workArea); }
 const send = (name, data) => win && !win.isDestroyed() && win.webContents.send(name, data);
@@ -16,8 +16,9 @@ function menu() {
     { type: 'separator' },
     { label: 'Размер', submenu: [['Маленький', 50], ['Средний', 70], ['Крупный', 100]].map(([label, v]) =>
       ({ label, type: 'radio', checked: size === v, click: () => { size = v; send('size', v); } })) },
+    { label: 'Охота за курсором', type: 'checkbox', checked: hunt, click: i => { hunt = i.checked; send('hunt', hunt); } },
     { label: 'Спрятать / показать', click: () => win.isVisible() ? win.hide() : win.showInactive() },
-    { label: 'Версия 6', enabled: false },
+    { label: 'Версия 7', enabled: false },
     { type: 'separator' }, { label: 'Выход', click: () => app.quit() }
   ]));
 }
@@ -33,7 +34,7 @@ app.whenReady().then(async () => {
   ipcMain.on('hit', (e, over) => win.setIgnoreMouseEvents(!over, { forward: true }));
   // if the drawing process crashes, start it again instead of leaving an empty screen
   win.webContents.on('render-process-gone', () => setTimeout(() => { win.setIgnoreMouseEvents(true, { forward: true }); win.reload(); }, 1000));
-  win.webContents.on('did-finish-load', () => send('size', size));
+  win.webContents.on('did-finish-load', () => { send('size', size); send('hunt', hunt); });
   await win.loadFile('index.html');
   win.showInactive(); fit();
   screen.on('display-metrics-changed', fit);

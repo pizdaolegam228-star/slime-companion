@@ -189,6 +189,28 @@ function choose() {
   else { if (mode === 'idle') dir = Math.random() < .5 ? -1 : 1; mode = 'crawl'; until = now + rnd(6, 18); }
 }
 
+// ---------- hunting the cursor ----------
+let hunt = null, hunting = true, nextHunt = rnd(10, 20), movedAt = -9, quietUntil = 0, frozen = false;
+const settled = () => Math.abs(corner(s).t) >= zone() / 2; // not in the middle of a corner
+function stopHunt() { hunt = null; nextHunt = now + rnd(15, 40); }
+function detach() { // from the surface into the air, keeping the body where it is
+  const o = world(0, 0), a = tangent(0, .6 * S), mid = .72 * S;
+  held = { x: o.x - mid * Math.sin(a), y: o.y + mid * Math.cos(a), a }; // centre of the body
+  free = { x: held.x, y: held.y - mid, vx: 0, vy: 0 }; mix = 1;
+}
+function pounce() {
+  detach();
+  free.x = Math.max(S, Math.min(W - S, free.x)); free.y = Math.max(0, Math.min(H - 1.56 * S, free.y));
+  const x = Math.max(S, Math.min(W - S, cursor.x)), y = Math.max(0, Math.min(H - 1.6 * S, H - cursor.y - .72 * S));
+  const T = Math.max(.38, Math.min(.8, Math.hypot(x - free.x, y - free.y) / 900));
+  free.vx = Math.max(-1800, Math.min(1800, (x - free.x) / T));
+  free.vy = (y - free.y) / T + 1100 * T;
+  if (free.y < S) free.vy = Math.max(650, free.vy); // always a real hop off the floor
+  free.vy = Math.min(2100, free.vy);
+  hunt = { phase: 'leap', caught: false };
+  kick(Math.atan2(free.vy, free.vx), 3);
+}
+
 // ---------- mouse ----------
 function local(px, py) { // screen point -> slime coordinates (units of S)
   const o = world(0, 0), a = -tangent(0, .6 * S), dx = px - o.x, dy = (H - py) - o.y;
@@ -196,24 +218,24 @@ function local(px, py) { // screen point -> slime coordinates (units of S)
 }
 function setOver(v) { if (v !== over) { over = v; window.host.hit(v); document.body.style.cursor = v ? 'grab' : ''; } }
 window.host.on('cursor', c => {
+  if (frozen) return;
+  if (Math.hypot(c.x - cursor.x, c.y - cursor.y) > 4) movedAt = now;
   if (Math.hypot(c.x - cursor.x, c.y - cursor.y) > 60 && now > nextWatch - 3) watchUntil = now + 2.5;
   cursor = c;
   const m = world(0, .55 * S * shape.sy * (1 + shape.drip));
-  setOver(!!grab || Math.hypot(c.x - m.x, H - c.y - m.y) < 1.1 * S);
+  setOver(!!grab || hunt?.phase !== 'leap' && now > quietUntil && Math.hypot(c.x - m.x, H - c.y - m.y) < 1.1 * S);
 });
 addEventListener('mousedown', e => {
   if (e.button !== 0 || !over) return;
   release();
+  stopHunt();
   grab = { x: e.clientX, y: H - e.clientY, vx: 0, vy: 0, t: performance.now(), moved: 0 };
   if (free) { // caught in mid air: hold it where it is
     grab.ox = free.x - grab.x; grab.oy = free.y - grab.y; free.vx = free.vy = 0;
   }
 });
 function lift() { // the slime leaves the surface only once the mouse really moves
-  const o = world(0, 0);
-  const a = tangent(0, .6 * S), mid = .72 * S;
-  held = { x: o.x - mid * Math.sin(a), y: o.y + mid * Math.cos(a), a }; // centre of the body
-  free = { x: held.x, y: held.y - mid, vx: 0, vy: 0 }; mix = 1;
+  detach();
   grab.ox = free.x - grab.x; grab.oy = free.y - grab.y;
   kick(Math.PI / 2, 4);
 }
@@ -245,8 +267,9 @@ function land(side, at) {
   s = startOf(side) + Math.max(r, Math.min(m - r, along));
   free = null; mode = 'idle'; until = now + 4; squashV = -5;
 }
-window.host.on('go', where => { const side = { bottom: 0, right: 1, top: 2, left: 3 }[where]; s = middle(side); free = null; mix = 0; mode = 'idle'; until = now + 5; squashV = -4; });
+window.host.on('go', where => { const side = { bottom: 0, right: 1, top: 2, left: 3 }[where]; stopHunt(); s = middle(side); free = null; mix = 0; mode = 'idle'; until = now + 5; squashV = -4; });
 window.host.on('size', v => { S = v; });
+window.host.on('hunt', v => { hunting = v; if (!v && hunt && hunt.phase !== 'leap') stopHunt(); });
 
 // ---------- frame ----------
 const ease = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
@@ -287,6 +310,7 @@ function step(dt) {
       tx += k * Math.cos(f); ty += k * Math.sin(f);
     }
   }
+  if (free && hunt?.phase === 'leap' && Math.hypot(cursor.x - free.x, H - cursor.y - free.y - .72 * S) < 1.1 * S) hunt.caught = true;
   if (free && !Number.isFinite(free.x + free.y + free.vx + free.vy)) { s = middle(0); free = null; mix = 0; grab = null; } // never let it disappear
   wobble(dt, tx, ty);
   shape.air = ease(shape.air, free ? 1 : 0, free ? 12 : 18, dt);
@@ -294,9 +318,29 @@ function step(dt) {
     mix = 1; held.x = free.x; held.y = free.y + .72 * S; held.a += angleDiff(0, held.a) * (1 - Math.exp(-12 * dt));
   } else {
     if (mix > 0) { held.a += angleDiff(tangent(0, .6 * S), held.a) * (1 - Math.exp(-14 * dt)); mix *= Math.exp(-9 * dt); if (mix < .004) mix = 0; }
-    if (now > until) choose();
+    if (hunt?.phase === 'leap') { // landed
+      quietUntil = now + 1.2; setOver(false);
+      if (hunt.caught) hunt = { phase: 'joy', t: now }; else stopHunt();
+    }
+    // notices a moving cursor now and then
+    if (hunting && !hunt && !grab && !over && now > nextHunt && now - movedAt < .3 && settled())
+      hunt = { phase: weights(s)[0] > .99 ? 'stalk' : 'aim', t: now };
+    if (!hunt && now > until) choose();
     const [floor, right, ceil, left] = weights(s);
-    if (mode === 'crawl') {
+    if (hunt?.phase === 'stalk') { // sneaks up, pressed low
+      const dx = cursor.x - s; dir = Math.sign(dx) || 1;
+      phase += dt * 9; sy = .82 - .05 * Math.sin(phase); shear = -dir * .14; flare = 1.15;
+      const next = s + dir * S * 2.1 * dt;
+      if (Math.abs(dx) < 3.5 * S || now - hunt.t > 3.5 || Math.abs(corner(next).t) < zone() / 2) hunt = { phase: 'aim', t: now };
+      else s = next;
+    } else if (hunt?.phase === 'aim') { // crouches and wiggles before the jump
+      const k = Math.min(1, (now - hunt.t) / .35);
+      sy = 1 - .36 * k; shear = .13 * k * Math.sin(now * 26); flare = 1 + .25 * k;
+      if (now - hunt.t > .85) pounce();
+    } else if (hunt?.phase === 'joy') { // got it: a happy little dance of jelly
+      sy = 1 + .22 * Math.sin((now - hunt.t) * 17);
+      if (now - hunt.t > 1.1) stopHunt();
+    } else if (mode === 'crawl') {
       phase += dt * 4.2;
       s += dir * S * .75 * dt * (1 + .8 * Math.cos(phase));
       sy = 1 - .13 * Math.sin(phase); shear = -dir * (.1 * floor + .24 * (1 - floor)); flare = 1.1;
@@ -312,7 +356,7 @@ function step(dt) {
 
   // looking at the mouse now and then
   if (mode === 'idle' && now > nextWatch) { watchUntil = now + rnd(2.5, 6); nextWatch = watchUntil + rnd(3, 8); }
-  const l = local(cursor.x, cursor.y), watching = now < watchUntil || grab;
+  const l = local(cursor.x, cursor.y), watching = now < watchUntil || grab || hunt;
   let gx = 0, gy = 0;
   if (watching) { const d = Math.max(3, Math.hypot(l.x, l.y - .6)); gx = l.x / d; gy = (l.y - .6) / d; }
   else if (mode === 'crawl') gx = dir * .8;
@@ -369,6 +413,9 @@ window.slime = {
     if (o.over !== undefined) over = o.over;
     if (o.size) S = o.size;
     if (o.noBlink) blinkAt = 1e9;
+    if (o.frozen !== undefined) frozen = o.frozen;
+    if (o.hunt) { nextHunt = 0; movedAt = now + 99; }
+    if (o.noHunt) { hunt = null; nextHunt = 1e9; }
   },
-  state: () => { const o = world(0, 0); return { x: o.x, y: H - o.y, s, free: !!free }; }
+  state: () => { const o = world(0, 0); return { x: o.x, y: H - o.y, s, free: !!free, hunt: hunt?.phase || null, caught: !!hunt?.caught, over }; }
 };

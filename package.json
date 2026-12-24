@@ -1,0 +1,23 @@
+{
+  "name": "slime",
+  "version": "0.6.0",
+  "main": "main.js",
+  "scripts": {
+    "build": "esbuild src/renderer.js --bundle --minify --outfile=bundle.js",
+    "start": "npm run build && electron ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "description": "Desktop slime companion",
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.4.4",
+    "electron": "^41.7.1",
+    "esbuild": "^0.28.2"
+  },
+  "productName": "Slime",
+  "private": true
+}

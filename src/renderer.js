@@ -216,7 +216,12 @@ function local(px, py) { // screen point -> slime coordinates (units of S)
   const o = world(0, 0), a = -tangent(0, .6 * S), dx = px - o.x, dy = (H - py) - o.y;
   return { x: (dx * Math.cos(a) - dy * Math.sin(a)) / S, y: (dx * Math.sin(a) + dy * Math.cos(a)) / S };
 }
-function setOver(v) { if (v !== over) { over = v; window.host.hit(v); document.body.style.cursor = v ? 'grab' : ''; } }
+let sentAt = 0; // repeated once a second: Windows can lose the window's click setting, e.g. after sleep
+function setOver(v) {
+  const t = performance.now();
+  if (v === over && t - sentAt < 1000) return;
+  over = v; sentAt = t; window.host.hit(v); document.body.style.cursor = v ? 'grab' : '';
+}
 window.host.on('cursor', c => {
   if (frozen) return;
   if (Math.hypot(c.x - cursor.x, c.y - cursor.y) > 4) movedAt = now;

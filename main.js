@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const TEST = process.env.SLIME_TEST;
@@ -33,26 +33,54 @@ function menu() {
     { label: 'Охота за курсором', type: 'checkbox', checked: hunt, click: i => { hunt = i.checked; send('hunt', hunt); } },
     { label: 'Запускать вместе с Windows', type: 'checkbox', checked: !!settings().autostart, click: i => autostart(i.checked) },
     { label: 'Спрятать / показать', click: () => win.isVisible() ? win.hide() : win.showInactive() },
-    { label: 'Версия 8', enabled: false },
+    { label: 'Версия 9', enabled: false },
     { type: 'separator' }, { label: 'Выход', click: () => app.quit() }
   ]));
 }
 
-app.whenReady().then(async () => {
-  win = new BrowserWindow({
+async function createWindow() {
+  const w = new BrowserWindow({
     ...screen.getPrimaryDisplay().workArea, transparent: true, frame: false, resizable: false, movable: false,
     skipTaskbar: true, focusable: false, hasShadow: false, show: false, alwaysOnTop: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false }
   });
-  win.setAlwaysOnTop(true, 'screen-saver');
-  win.setIgnoreMouseEvents(true, { forward: true });
-  ipcMain.on('hit', (e, over) => win.setIgnoreMouseEvents(!over, { forward: true }));
+  win = w;
+  w.setAlwaysOnTop(true, 'screen-saver');
+  w.setIgnoreMouseEvents(true, { forward: true });
   // if the drawing process crashes, start it again instead of leaving an empty screen
-  win.webContents.on('render-process-gone', () => setTimeout(() => { win.setIgnoreMouseEvents(true, { forward: true }); win.reload(); }, 1000));
-  win.webContents.on('did-finish-load', () => { send('size', size); send('hunt', hunt); });
-  await win.loadFile('index.html');
-  win.showInactive(); fit();
+  w.webContents.on('render-process-gone', () => setTimeout(() => {
+    if (!w.isDestroyed()) { w.setIgnoreMouseEvents(true, { forward: true }); w.reload(); }
+  }, 1000));
+  w.webContents.on('did-finish-load', () => { send('size', size); send('hunt', hunt); });
+  await w.loadFile('index.html');
+  if (w.isDestroyed()) return;
+  w.showInactive(); fit();
+}
+
+// after sleep or the lock screen Windows may leave the old window visible but impossible to click,
+// so it is replaced with a fresh one
+let waking;
+function wake() {
+  clearTimeout(waking);
+  waking = setTimeout(async () => {
+    const old = win, hidden = !old.isDestroyed() && !old.isVisible();
+    const made = createWindow(); // the new one first, so the app never has zero windows
+    old.destroy();
+    await made;
+    if (hidden) win.hide();
+  }, 2000);
+}
+
+app.whenReady().then(async () => {
+  ipcMain.on('hit', (e, over) => {
+    if (win.isDestroyed() || e.sender !== win.webContents) return;
+    win.setIgnoreMouseEvents(!over, { forward: true });
+    if (over) win.moveTop(); // nothing invisible may sit above the slime and take the click
+  });
+  await createWindow();
   screen.on('display-metrics-changed', fit);
+  powerMonitor.on('resume', wake);
+  powerMonitor.on('unlock-screen', wake);
   // the taskbar and other windows can push it underneath; put it back on top
   const top = setInterval(() => { if (!win.isDestroyed() && win.isVisible()) win.setAlwaysOnTop(true, 'screen-saver'); }, 3000);
   const follow = setInterval(() => {
@@ -61,7 +89,7 @@ app.whenReady().then(async () => {
     send('cursor', { x: p.x - b.x, y: p.y - b.y });
   }, 33);
   // stop the timers on exit, otherwise they touch the closed window and Windows shows an error
-  win.on('closed', () => { clearInterval(top); clearInterval(follow); });
+  app.on('will-quit', () => { clearInterval(top); clearInterval(follow); clearTimeout(waking); });
   if (TEST) return require('./test-shots')(win, TEST, app);
   refreshAutostart();
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')));

@@ -33,7 +33,7 @@ function menu() {
     { label: 'Охота за курсором', type: 'checkbox', checked: hunt, click: i => { hunt = i.checked; send('hunt', hunt); } },
     { label: 'Запускать вместе с Windows', type: 'checkbox', checked: !!settings().autostart, click: i => autostart(i.checked) },
     { label: 'Спрятать / показать', click: () => win.isVisible() ? win.hide() : win.showInactive() },
-    { label: 'Версия 9', enabled: false },
+    { label: 'Версия 10', enabled: false },
     { type: 'separator' }, { label: 'Выход', click: () => app.quit() }
   ]));
 }
@@ -47,6 +47,12 @@ async function createWindow() {
   win = w;
   w.setAlwaysOnTop(true, 'screen-saver');
   w.setIgnoreMouseEvents(true, { forward: true });
+  // Windows announces every click with WM_MOUSEACTIVATE, even when it then swallows the press itself
+  if (process.platform === 'win32') w.hookWindowMessage(0x21, (wp, lp) => {
+    if ((lp.readUInt32LE(0) >>> 16) !== 0x201) return; // left button only
+    const p = screen.getCursorScreenPoint(), b = w.getContentBounds();
+    send('press', { x: p.x - b.x, y: p.y - b.y });
+  });
   // if the drawing process crashes, start it again instead of leaving an empty screen
   w.webContents.on('render-process-gone', () => setTimeout(() => {
     if (!w.isDestroyed()) { w.setIgnoreMouseEvents(true, { forward: true }); w.reload(); }

@@ -230,14 +230,26 @@ window.host.on('cursor', c => {
   const m = world(0, .55 * S * shape.sy * (1 + shape.drip));
   setOver(!!grab || hunt?.phase !== 'leap' && now > quietUntil && Math.hypot(c.x - m.x, H - c.y - m.y) < 1.1 * S);
 });
-addEventListener('mousedown', e => {
-  if (e.button !== 0 || !over) return;
+// After a long uptime Windows can swallow the button press: no mousedown comes and moves report no
+// button held. The main process still learns about the click and reports it as 'press'.
+let upAt = -1e9;
+const justPressed = () => grab && performance.now() - grab.born < 150;
+function press(cx, cy, eaten) {
   release();
   stopHunt();
-  grab = { x: e.clientX, y: H - e.clientY, vx: 0, vy: 0, t: performance.now(), moved: 0 };
+  grab = { x: cx, y: H - cy, vx: 0, vy: 0, t: performance.now(), born: performance.now(), moved: 0, eaten };
   if (free) { // caught in mid air: hold it where it is
     grab.ox = free.x - grab.x; grab.oy = free.y - grab.y; free.vx = free.vy = 0;
   }
+}
+function lostPress(p) { // ignored when the usual mousedown came too, or the button is already up again
+  if (over && !justPressed() && performance.now() - upAt > 100) press(p.x, p.y, true);
+}
+window.host.on('press', lostPress);
+addEventListener('mousedown', e => {
+  if (e.button !== 0 || !over) return;
+  if (justPressed() && grab.eaten) grab.eaten = false; // 'press' was just faster
+  else press(e.clientX, e.clientY, false);
 });
 function lift() { // the slime leaves the surface only once the mouse really moves
   detach();
@@ -246,13 +258,13 @@ function lift() { // the slime leaves the surface only once the mouse really mov
 }
 addEventListener('mousemove', e => {
   if (!grab) return;
-  if (!(e.buttons & 1)) return release();
+  if (!grab.eaten && !(e.buttons & 1)) return release();
   const x = e.clientX, y = H - e.clientY, t = performance.now(), dt = Math.max(8, t - grab.t) / 1000;
   grab.vx += ((x - grab.x) / dt - grab.vx) * .6; grab.vy += ((y - grab.y) / dt - grab.vy) * .6;
   grab.moved += Math.hypot(x - grab.x, y - grab.y); Object.assign(grab, { x, y, t });
   if (!free && grab.moved > 5) lift();
 });
-addEventListener('mouseup', e => { if (e.button === 0) release(); });
+addEventListener('mouseup', e => { if (e.button === 0) { upAt = performance.now(); release(); } });
 addEventListener('blur', () => release());
 function release() {
   if (!grab) return;
@@ -416,6 +428,7 @@ window.slime = {
     if (o.watch) watchUntil = now + 99;
     if (o.cursor) cursor = o.cursor;
     if (o.over !== undefined) over = o.over;
+    if (o.press) lostPress(o.press);
     if (o.size) S = o.size;
     if (o.noBlink) blinkAt = 1e9;
     if (o.frozen !== undefined) frozen = o.frozen;
